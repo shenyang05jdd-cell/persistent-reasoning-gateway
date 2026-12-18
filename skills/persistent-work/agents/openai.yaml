@@ -1,0 +1,7 @@
+interface:
+  display_name: "持续推进"
+  short_description: "支持复杂目标跨步骤和多轮持续推进、验证进度并可靠接续"
+  default_prompt: "使用 $persistent-work 按证据持续推进这个目标，并在需要时留下可验证的检查点。"
+
+policy:
+  allow_implicit_invocation: true

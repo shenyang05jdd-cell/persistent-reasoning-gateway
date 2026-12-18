@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "persistent-work-orchestrator",
+  "version": "1.1.0",
+  "description": "Run bounded, resumable relay tasks with durable local recovery and automatic CC Switch Direct provider following.",
+  "author": { "name": "shenyang05jdd-cell" },
+  "license": "MIT",
+  "keywords": ["persistent-work", "codex", "mcp", "model-relay", "task-continuity"]
+}
