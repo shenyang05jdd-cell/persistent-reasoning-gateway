@@ -104,9 +104,9 @@ class HostProxyTests(unittest.TestCase):
 
     def test_config_defaults_allow_slow_bounded_recovery(self):
         path = self.base / "host-proxy.json"
-        path.write_text(json.dumps({"upstream_base_url": "https://jarvisai.to/v1", "data_dir": "./runtime"}), encoding="utf-8")
+        path.write_text(json.dumps({"upstream_base_url": "https://relay.example/v1", "data_dir": "./runtime"}), encoding="utf-8")
         config = host_proxy.load_config(path)
-        self.assertEqual(config.max_request_lifetime_seconds, 300)
+        self.assertEqual(config.max_request_lifetime_seconds, 360)
         self.assertEqual(config.max_event_rows, 1000)
 
     def start(self, handler, config):

@@ -1,0 +1,11 @@
+config.json
+host-proxy.json
+runtime/
+host-proxy-runtime/
+__pycache__/
+*.py[cod]
+*.bak
+*.log
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm

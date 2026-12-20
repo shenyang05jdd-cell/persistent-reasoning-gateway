@@ -1,24 +1,8 @@
+# 推荐使用 `python pwork.py install-mcp` 自动写入，无需手工修改路径
 [mcp_servers.persistent_work]
 command = "python"
-args = ["C:/path/to/persistent-work-orchestrator/mcp_server.py"]
-cwd = "C:/path/to/persistent-work-orchestrator"
-env = { PWORK_CONFIG = "C:/path/to/persistent-work-orchestrator/config.json" }
-env_vars = ["PWORK_API_KEY"]
-startup_timeout_sec = 10
-tool_timeout_sec = 30
-default_tools_approval_mode = "approve"
-
-[mcp_servers.persistent_work.tools.pwork_start_job]
-approval_mode = "prompt"
-
-[mcp_servers.persistent_work.tools.pwork_resume_job]
-approval_mode = "prompt"
-
-[mcp_servers.persistent_work.tools.pwork_pause_job]
-approval_mode = "prompt"
-
-[mcp_servers.persistent_work.tools.pwork_cancel_job]
-approval_mode = "prompt"
-
-[mcp_servers.persistent_work.tools.pwork_confirm_complete]
-approval_mode = "prompt"
+args = ["/path/to/persistent-reasoning-gateway/mcp_server.py"]
+cwd = "/path/to/persistent-reasoning-gateway"
+env = { PWORK_CONFIG = "/path/to/persistent-reasoning-gateway/config.json" }
+startup_timeout_sec = 15
+tool_timeout_sec = 75

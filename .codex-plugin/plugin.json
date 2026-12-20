@@ -1,0 +1,24 @@
+{
+  "name": "persistent-work-orchestrator",
+  "version": "2.2.0",
+  "description": "Fault-tolerant relay gateway for CC Switch / third-party APIs plus unattended multi-round Codex CLI iteration and official 5h-quota auto-resume.",
+  "author": { "name": "shenyang05jdd-cell" },
+  "license": "MIT",
+  "skills": "./skills/",
+  "mcpServers": "./mcp.json",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "Persistent Work Orchestrator",
+    "shortDescription": "中转站抗报错网关 + 长任务自动续跑",
+    "longDescription": "Local loopback relay gateway (429/5xx/520-529/soft-error/SSE first-chunk retry & multi-relay failover) plus unattended multi-round Codex CLI iteration and official 5h-quota auto-resume.",
+    "developerName": "shenyang05jdd-cell",
+    "category": "Productivity",
+    "capabilities": [
+      "Fault-tolerant relay proxy with automatic retry and failover",
+      "Unattended multi-round Codex CLI iteration and 5h-quota auto-resume",
+      "Durable relay-backed background file jobs"
+    ],
+    "composerIcon": "./assets/pwork-icon.svg",
+    "logo": "./assets/pwork-icon.svg"
+  }
+}

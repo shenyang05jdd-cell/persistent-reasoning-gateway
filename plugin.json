@@ -1,9 +1,9 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "persistent-work-orchestrator",
-  "version": "1.1.0",
-  "description": "Run bounded, resumable relay tasks with durable local recovery and automatic CC Switch Direct provider following.",
+  "version": "2.2.0",
+  "description": "Fault-tolerant relay gateway for CC Switch / third-party APIs plus unattended multi-round Codex CLI iteration and official 5h-quota auto-resume.",
   "author": { "name": "shenyang05jdd-cell" },
   "license": "MIT",
-  "keywords": ["persistent-work", "codex", "mcp", "model-relay", "task-continuity"]
+  "keywords": ["persistent-work", "codex", "mcp", "cc-switch", "relay-proxy", "auto-resume"]
 }

@@ -29,6 +29,7 @@ def make_parser() -> argparse.ArgumentParser:
     init.add_argument("--path", type=Path, default=DEFAULT_PATH)
     init.add_argument("--goal", required=True, help="the concrete outcome")
     init.add_argument("--check", action="append", required=True, help="observable success check; repeat as needed")
+    init.add_argument("--non-goal", action="append", default=[], help="explicit out-of-scope boundary to prevent drift; repeat as needed")
     init.add_argument("--constraint", action="append", default=[], help="scope, permission, resource, or deadline constraint")
     init.add_argument("--stop", action="append", default=[], help="condition for stopping or waiting")
 
@@ -80,6 +81,9 @@ def validate_data(data: Any) -> list[str]:
     for key in ("constraints", "stop_conditions", "open_questions"):
         if not all(isinstance(x, str) and x.strip() for x in data[key]):
             errors.append(f"{key} must contain only non-empty strings")
+    if "non_goals" in data:
+        if not isinstance(data["non_goals"], list) or not all(isinstance(x, str) and x.strip() for x in data["non_goals"]):
+            errors.append("non_goals must be a list of non-empty strings")
     if data["status"] not in STATUSES:
         errors.append("status must be active, waiting, or complete")
     for index, entry in enumerate(data["completed"]):
@@ -121,6 +125,7 @@ def main() -> int:
             "schema_version": 1,
             "goal": args.goal.strip(),
             "success_checks": [item.strip() for item in args.check],
+            "non_goals": [item.strip() for item in args.non_goal],
             "constraints": [item.strip() for item in args.constraint],
             "stop_conditions": [item.strip() for item in args.stop],
             "status": "active",

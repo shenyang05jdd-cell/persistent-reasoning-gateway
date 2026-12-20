@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -227,7 +228,145 @@ class OrchestratorTests(unittest.TestCase):
         names = {tool["name"] for tool in listing["result"]["tools"]}
         self.assertIn("pwork_start_job", names)
         self.assertIn("pwork_resume_job", names)
+        self.assertIn("pwork_schedule_codex_resume", names)
+        self.assertIn("pwork_get_codex_resume", names)
+        self.assertIn("pwork_cancel_codex_resume", names)
         self.assertEqual(len(names), len(TOOLS))
+
+    def test_codex_resume_schedule_is_one_shot_and_cancelable(self):
+        store = daemon.Store(self.config)
+        reset_at = (datetime.now(timezone.utc) + timedelta(hours=5)).timestamp()
+        session_id = "12345678-1234-5678-1234-567812345678"
+        with patch.object(daemon.codex_cli, "resolve_codex_cli", return_value="D:/tools/codex.cmd"), patch.object(
+            daemon.codex_cli, "read_account_rate_limits", return_value={"ordinary_usage_allowed": False, "reset_at": datetime.fromtimestamp(reset_at, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"), "reset_epoch": reset_at, "primary_used_percent": 100, "five_hour_used_percent": 100, "five_hour_reset_at": datetime.fromtimestamp(reset_at, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"), "five_hour_reset_epoch": reset_at}
+        ), patch.object(daemon.codex_cli, "read_thread_status", return_value={"status": "failed", "quota_error": True, "last_error": "usage limit reached"}):
+            scheduled = daemon.dispatch(self.config, store, {"op": "schedule_codex_resume", "args": {
+                "session_id": session_id,
+                "workspace": str(self.workspace),
+            }})
+        self.assertEqual(scheduled["status"], "scheduled")
+        self.assertEqual(scheduled["phase"], "reset_wait")
+        stored = daemon.dispatch(self.config, store, {"op": "get_codex_resume", "args": {"resume_id": scheduled["resume_id"]}})
+        self.assertEqual(stored["session_id"], session_id)
+        self.assertEqual(stored["status"], "scheduled")
+        self.assertEqual(stored["reset_at"], scheduled["reset_at"])
+        cancelled = daemon.dispatch(self.config, store, {"op": "cancel_codex_resume", "args": {"resume_id": scheduled["resume_id"]}})
+        self.assertTrue(cancelled["cancelled"])
+        self.assertEqual(cancelled["status"], "cancelled")
+
+    def test_codex_monitor_rejects_invalid_threshold(self):
+        store = daemon.Store(self.config)
+        args = {
+            "session_id": "12345678-1234-5678-1234-567812345678",
+            "workspace": str(self.workspace),
+            "usage_threshold_percent": 100,
+        }
+        with self.assertRaisesRegex(ValueError, "usage_threshold_percent"):
+            daemon.schedule_codex_resume(self.config, store, args)
+
+    def test_codex_monitor_does_not_infer_recovery_when_official_usage_is_unknown(self):
+        store = daemon.Store(self.config)
+        session_id = "12345678-1234-5678-1234-567812345678"
+        usage = {"ordinary_usage_allowed": None, "five_hour_used_percent": 0, "five_hour_reset_at": "2030-01-01T00:00:00Z", "five_hour_reset_epoch": 1_893_456_000.0, "reset_at": "2030-01-01T00:00:00Z", "reset_epoch": 1_893_456_000.0}
+        with patch.object(daemon.codex_cli, "resolve_codex_cli", return_value="D:/tools/codex.exe"), patch.object(
+            daemon.codex_cli, "read_account_rate_limits", return_value=usage
+        ), patch.object(daemon.codex_cli, "read_thread_status", return_value={"status": "inProgress", "quota_error": False, "last_error": ""}):
+            with self.assertRaisesRegex(ValueError, "authoritative ordinary-usage status"):
+                daemon.schedule_codex_resume(self.config, store, {"session_id": session_id, "workspace": str(self.workspace)})
+
+    def test_codex_monitor_does_not_spin_on_an_expired_window_timestamp(self):
+        store = daemon.Store(self.config)
+        session_id = "12345678-1234-5678-1234-567812345678"
+        past = time.time() - 60
+        usage = {"ordinary_usage_allowed": True, "five_hour_used_percent": 95, "five_hour_reset_at": datetime.fromtimestamp(past, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"), "five_hour_reset_epoch": past, "reset_at": None, "reset_epoch": None}
+        with patch.object(daemon.codex_cli, "resolve_codex_cli", return_value="D:/tools/codex.exe"), patch.object(
+            daemon.codex_cli, "read_account_rate_limits", return_value=usage
+        ), patch.object(daemon.codex_cli, "read_thread_status", return_value={"status": "inProgress", "quota_error": False, "last_error": ""}):
+            started = daemon.schedule_codex_resume(self.config, store, {"session_id": session_id, "workspace": str(self.workspace)})
+        self.assertEqual(started["status"], "monitoring")
+        self.assertEqual(started["phase"], "usage_monitor")
+        self.assertGreater(datetime.fromisoformat(started["scheduled_for"].replace("Z", "+00:00")).timestamp(), time.time())
+
+    def test_codex_monitor_waits_until_threshold_and_does_not_resume_completed_task(self):
+        store = daemon.Store(self.config)
+        session_id = "12345678-1234-5678-1234-567812345678"
+        low_usage = {"ordinary_usage_allowed": True, "primary_used_percent": 40, "primary_reset_at": None, "primary_reset_epoch": None, "five_hour_used_percent": 40, "five_hour_reset_at": None, "five_hour_reset_epoch": None, "reset_at": None, "reset_epoch": None}
+        active_thread = {"status": "inProgress", "quota_error": False, "last_error": ""}
+        with patch.object(daemon.codex_cli, "resolve_codex_cli", return_value="D:/tools/codex.exe"), patch.object(
+            daemon.codex_cli, "read_account_rate_limits", return_value=low_usage
+        ), patch.object(daemon.codex_cli, "read_thread_status", return_value=active_thread):
+            started = daemon.schedule_codex_resume(self.config, store, {"session_id": session_id, "workspace": str(self.workspace), "usage_threshold_percent": 90})
+        self.assertEqual(started["status"], "monitoring")
+        self.assertEqual(started["phase"], "usage_monitor")
+
+        with store.connect() as conn:
+            conn.execute("UPDATE codex_resumes SET run_after=0 WHERE id=?", (started["resume_id"],))
+        row = store.claim_due_codex_resume(time.time())
+        with patch.object(daemon.codex_cli, "read_account_rate_limits", return_value={**low_usage, "primary_used_percent": 70}), patch.object(
+            daemon.codex_cli, "read_thread_status", return_value=active_thread
+        ):
+            daemon.run_scheduled_codex_resume(store, row)
+        self.assertEqual(daemon.get_codex_resume(store, started["resume_id"])["status"], "monitoring")
+
+        reset = time.time() + 3600
+        reset_at = datetime.fromtimestamp(reset, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        with store.connect() as conn:
+            conn.execute("UPDATE codex_resumes SET run_after=0 WHERE id=?", (started["resume_id"],))
+        row = store.claim_due_codex_resume(time.time())
+        with patch.object(daemon.codex_cli, "read_account_rate_limits", return_value={"ordinary_usage_allowed": True, "primary_used_percent": 92, "five_hour_used_percent": 92, "five_hour_reset_at": reset_at, "five_hour_reset_epoch": reset, "reset_at": reset_at, "reset_epoch": reset, "primary_reset_at": reset_at, "primary_reset_epoch": reset}), patch.object(
+            daemon.codex_cli, "read_thread_status", return_value=active_thread
+        ):
+            daemon.run_scheduled_codex_resume(store, row)
+        stored = daemon.get_codex_resume(store, started["resume_id"])
+        self.assertEqual(stored["status"], "scheduled")
+        self.assertEqual(stored["phase"], "reset_wait")
+
+        with store.connect() as conn:
+            conn.execute("UPDATE codex_resumes SET run_after=0 WHERE id=?", (started["resume_id"],))
+        row = store.claim_due_codex_resume(time.time())
+        with patch.object(daemon.codex_cli, "read_account_rate_limits", return_value={"ordinary_usage_allowed": True, "primary_used_percent": 5, "reset_at": None, "reset_epoch": None}), patch.object(
+            daemon.codex_cli, "read_thread_status", return_value={"status": "completed", "quota_error": False, "last_error": ""}
+        ), patch.object(daemon.codex_cli, "run_resume") as resume:
+            daemon.run_scheduled_codex_resume(store, row)
+        resume.assert_not_called()
+        self.assertEqual(daemon.get_codex_resume(store, started["resume_id"])["status"], "no_resume_needed")
+
+    def test_codex_resume_rechecks_official_usage_before_running_and_waits_for_next_window(self):
+        store = daemon.Store(self.config)
+        future = time.time() + 3600
+        reset_at = datetime.fromtimestamp(future, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        with patch.object(daemon.codex_cli, "resolve_codex_cli", return_value="D:/tools/codex.exe"), patch.object(
+            daemon.codex_cli, "read_account_rate_limits", return_value={"ordinary_usage_allowed": False, "reset_at": reset_at, "reset_epoch": future, "primary_used_percent": 100, "five_hour_used_percent": 100, "five_hour_reset_at": reset_at, "five_hour_reset_epoch": future}
+        ), patch.object(daemon.codex_cli, "read_thread_status", return_value={"status": "failed", "quota_error": True, "last_error": "usage limit reached"}):
+            scheduled = daemon.schedule_codex_resume(self.config, store, {
+                "session_id": "12345678-1234-5678-1234-567812345678",
+                "workspace": str(self.workspace),
+            })
+        with store.connect() as conn:
+            conn.execute("UPDATE codex_resumes SET run_after=0 WHERE id=?", (scheduled["resume_id"],))
+        row = store.claim_due_codex_resume(time.time())
+        self.assertIsNotNone(row)
+        next_reset = time.time() + 7200
+        next_reset_at = datetime.fromtimestamp(next_reset, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        with patch.object(daemon.codex_cli, "read_account_rate_limits", return_value={"ordinary_usage_allowed": False, "reset_at": next_reset_at, "reset_epoch": next_reset, "primary_used_percent": 100}), patch.object(
+            daemon.codex_cli, "read_thread_status", return_value={"status": "failed", "quota_error": True, "last_error": "usage limit reached"}
+        ), patch.object(daemon.codex_cli, "run_resume") as resume:
+            daemon.run_scheduled_codex_resume(store, row)
+        resume.assert_not_called()
+        stored = daemon.get_codex_resume(store, scheduled["resume_id"])
+        self.assertEqual(stored["status"], "scheduled")
+        self.assertEqual(stored["wait_checks"], 1)
+        self.assertEqual(stored["reset_at"], next_reset_at)
+
+        with store.connect() as conn:
+            conn.execute("UPDATE codex_resumes SET run_after=0 WHERE id=?", (scheduled["resume_id"],))
+        row = store.claim_due_codex_resume(time.time())
+        with patch.object(daemon.codex_cli, "read_account_rate_limits", return_value={"ordinary_usage_allowed": True, "reset_at": None, "reset_epoch": None, "primary_used_percent": 20}), patch.object(
+            daemon.codex_cli, "read_thread_status", return_value={"status": "failed", "quota_error": True, "last_error": "usage limit reached"}
+        ), patch.object(daemon.codex_cli, "run_resume", return_value={"status": "needs_review", "exit_code": 0, "last_message": "done", "last_error": ""}) as resume:
+            daemon.run_scheduled_codex_resume(store, row)
+        resume.assert_called_once()
+        self.assertEqual(daemon.get_codex_resume(store, scheduled["resume_id"])["status"], "needs_review")
 
     def test_config_resolves_relative_state_and_rejects_non_loopback_control(self):
         config_home = self.base / "config-home"
@@ -667,13 +806,16 @@ experimental_bearer_token = "codex-secret-a"
         conn = sqlite3.connect(self.config.database_path)
         try:
             conn.execute("CREATE TABLE jobs (id TEXT PRIMARY KEY, goal TEXT NOT NULL, success_checks TEXT NOT NULL, workspace TEXT NOT NULL, allow_writes INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, total_calls INTEGER NOT NULL DEFAULT 0, batch_calls INTEGER NOT NULL DEFAULT 0, batch_limit INTEGER NOT NULL, total_limit INTEGER NOT NULL, summary TEXT NOT NULL DEFAULT '', pending_guidance TEXT NOT NULL DEFAULT '', pause_requested INTEGER NOT NULL DEFAULT 0, cancel_requested INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', resume_after REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
+            conn.execute("CREATE TABLE codex_resumes (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, cli_path TEXT NOT NULL, workspace TEXT NOT NULL, reset_at TEXT NOT NULL, run_after REAL NOT NULL, status TEXT NOT NULL, last_message TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '', exit_code INTEGER, created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT)")
             conn.commit()
         finally:
             conn.close()
         store = daemon.Store(self.config)
         with store.connect() as conn:
             columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+            resume_columns = {row["name"] for row in conn.execute("PRAGMA table_info(codex_resumes)")}
         self.assertTrue({"retry_count", "retry_total", "retry_started_at", "retry_pending", "context_compaction_level", "session_rollover_count"}.issubset(columns))
+        self.assertTrue({"wait_count", "phase", "threshold_percent"}.issubset(resume_columns))
 
     def test_local_daemon_rpc_requires_token_and_serves_status(self):
         with socket.socket() as sock:

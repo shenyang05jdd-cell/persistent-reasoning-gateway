@@ -1,0 +1,20 @@
+{
+  "name": "persistent-work-local",
+  "interface": {
+    "displayName": "Persistent Work Local"
+  },
+  "plugins": [
+    {
+      "name": "persistent-work-orchestrator",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
